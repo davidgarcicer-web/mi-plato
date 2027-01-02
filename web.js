@@ -48,9 +48,26 @@
   };
   sample.limits = async () => ({ images: { maxCount: 4, mediaTypes: ['image/jpeg', 'image/png', 'image/webp'] } });
 
+  // Entrenos del reloj: Atajos escribe «Inicio» y «Fin <tipo>» en un repositorio privado de la persona, y aquí solo se leen.
+  const REPO = 'mi-plato-entrenos'; let gh = {}; try { gh = JSON.parse(localStorage.getItem('gh') || '{}'); } catch {}
+  const hub = async (path, k = gh.k, post) => {
+    let r; try { r = await fetch('https://api.github.com' + path, { cache: 'no-store', ...(post ? { method: 'POST', body: JSON.stringify(post) } : {}), headers: { accept: 'application/vnd.github+json', authorization: 'Bearer ' + k } }); } catch { throw { code: 'offline' }; }
+    if (!r.ok) throw { code: r.status === 401 ? 'bad_key' : r.status === 404 || (r.status === 403 && r.headers.get('x-ratelimit-remaining') !== '0') ? 'no_repo' : 'offline' };
+    return r.json();
+  };
+  const GERR = { bad_key: 'GitHub dice que esa clave no es válida o ha caducado.', no_repo: `La clave no puede abrir ${REPO}. Revisa que le diste acceso y el permiso «Issues».`, offline: 'No hay conexión con GitHub. Inténtalo otra vez.' };
+  const workouts = {
+    on: () => !!gh.k, url: () => gh.u ? `https://api.github.com/repos/${gh.u}/${REPO}/issues/1/comments` : '', auth: () => 'Bearer ' + gh.k, why: e => GERR[e?.code] || GERR.offline,
+    async connect(k) { try { const u = (await hub('/user', k)).login; const c = `/repos/${u}/${REPO}/issues`; await hub(c + '/1', k).catch(e => { if (e.code !== 'no_repo') throw e; return hub(c, k, { title: 'Entrenos' }); }); gh = { k, u }; // la primera vez crea la hoja donde anota Atajos
+    } catch (e) { return GERR[e.code] || GERR.offline; } try { localStorage.setItem('gh', JSON.stringify(gh)); } catch { return 'Funciona, pero el móvil no me deja guardar la clave.'; } return ''; },
+    off() { gh = {}; try { localStorage.removeItem('gh'); } catch {} },
+    async events(from) { const r = []; for (let n = 1; n <= 5; n++) { const c = await hub(`/repos/${gh.u}/${REPO}/issues/1/comments?per_page=100&page=${n}&since=${new Date(from).toISOString()}`); r.push(...c.map(x => ({ id: x.id, t: Date.parse(x.created_at), x: x.body }))); if (c.length < 100) break; } return r; },
+  };
+
   window.claude = {
     use: async n => ({ db: { collection: () => col }, user: { id: async () => 'yo' }, sample })[n] || null,
     local: {
+      workouts,
       hasKey: () => !!key,
       async setKey(k) { try { await call('Responde solo: ok', {}, false, k); } catch (e) { if (e.code === 'bad_key') return 'Google dice que esa clave no es válida. Cópiala entera.'; if (e.code !== 'rate_limited') return 'No he podido probarla. Revisa la conexión y repite.'; } key = k; try { localStorage.setItem('gkey', k); } catch { return 'La IA funciona, pero el móvil no me deja guardar la clave.'; } return ''; },
       err: { no_key: 'Falta tu clave de Gemini. Ponla en la pestaña Plan.', bad_key: 'Google rechaza tu clave. Cámbiala en la pestaña Plan.', rate_limited: 'Has llegado al límite gratuito de Gemini. Prueba más tarde o apúntalo a mano.', refused: 'La IA no ha podido responder a eso. Prueba a decirlo de otra forma.', upstream_error: 'No hay conexión con Gemini. Inténtalo otra vez.' },
