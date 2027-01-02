@@ -94,22 +94,32 @@ function build(family, v) {
   return w;
 }
 
-const sent = args.queryParameters && args.queryParameters.d;
-if (sent && !config.runsInWidget) {
+// Los datos llegan en el enlace. Si el enlace no encuentra este script, Mi plato también los deja copiados y se leen al tocarlo.
+const link = args.queryParameters && args.queryParameters.d, NAME = 'Mi plato';
+function copied() {
+  let t = ''; try { t = String(Pasteboard.paste() || ''); } catch (e) {}
+  if (!t.startsWith('mi-plato:')) return '';
+  const x = parse(t.slice(9)), old = read(); return x && (!old || x.t > old.t) ? t.slice(9) : '';
+}
+const sent = config.runsInWidget ? '' : link || copied();
+if (sent) {
   const x = parse(sent), first = !fm.fileExists(file), a = new Alert();
   if (x) fm.writeString(file, JSON.stringify(x));
   Script.setWidget(build('small', view(read())));
+  const wrong = Script.name() !== NAME ? `\n\nPara que la próxima vez sea automático, cambia el nombre de este script: ahora es «${Script.name()}» y tiene que ser «${NAME}».` : '';
   let fail = false; if (x && x.n) try { await remind(x); } catch (e) { fail = true; }
   if (x && x.n && (fail || JSON.parse(sent).c)) {
     const k = Object.keys(x.n);
     a.title = fail ? 'No he podido poner los avisos' : k.length ? 'Avisos activados' : 'Avisos apagados';
     a.message = fail ? 'En Ajustes, Notificaciones, Scriptable, permite las notificaciones. Después vuelve a Mi plato y guarda otra vez tus avisos.' : k.length ? k.map(i => `${MEAL[i].split(' ')[1].replace(/^./, c => c.toUpperCase())}: ${x.n[i]}`).join('\n') + '\n\nPara volver, toca «Mi plato» arriba a la izquierda.' : 'Ya no te avisaré. Para volver, toca «Mi plato» arriba a la izquierda.';
+    a.message += wrong;
     a.addAction('Vale'); await a.presentAlert();
-  } else if (!x || first) {
+  } else if (!x || first || wrong) {
     a.title = x ? 'Datos recibidos' : 'No he entendido los datos';
     a.message = x ? 'Ya puedes poner el widget en tu pantalla de inicio. Para volver, toca «Mi plato» arriba a la izquierda.' : 'Vuelve a Mi plato y toca otra vez «Actualizar widget».';
+    if (x) a.message += wrong;
     a.addAction('Vale'); await a.presentAlert();
-  }
+  } else if (!link) await build('small', view(read())).presentSmall();
 } else {
   const w = build(config.widgetFamily || 'small', view(read()));
   if (config.runsInWidget) Script.setWidget(w); else await w.presentSmall();

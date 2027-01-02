@@ -224,11 +224,14 @@ let av = { act: false, h: { des: '09:00', com: '14:00', sna: '18:00', cen: '21:0
 try { const x = JSON.parse(localStorage.getItem('avisos')); if (x) av = { act: !!x.act, h: { ...av.h, ...x.h }, on: { ...av.on, ...x.on } }; } catch {}
 const avSave = () => { try { localStorage.setItem('avisos', JSON.stringify(av)); } catch {} };
 const avOn = () => Object.keys(av.h).filter(k => av.on[k]), updText = () => av.act && avOn().length ? 'Actualizar widget y avisos' : 'Actualizar widget';
-function widgetUrl(conf) { // los datos van dentro del enlace, de app a app: no pasan por internet
+function sendWidget(conf) { // los datos van dentro del enlace, de app a app: no pasan por internet
   const pl = thePlan(), t = L.total(S.days[today()]);
   const x = { d: today(), t: Date.now(), k: pl.kcal, e: Math.round(t.kcal), p: Math.round(t.p), pm: pl.p, r: calm() ? null : L.streak(S.days).n };
   if (av.act) { x.n = Object.fromEntries(avOn().map(k => [k, av.h[k]])); x.m = [...new Set(L.meals(S.days[today()]).map(m => m.tipo))]; if (conf) x.c = 1; }
-  return 'scriptable:///run/Mi%20plato?d=' + encodeURIComponent(JSON.stringify(x));
+  const j = JSON.stringify(x), c = document.createElement('textarea'); // y también copiados, por si el enlace no encuentra el script
+  c.value = 'mi-plato:' + j; c.readOnly = true; c.style.cssText = 'position:fixed;top:0;opacity:0'; document.body.append(c); c.select(); c.setSelectionRange(0, c.value.length);
+  try { document.execCommand('copy'); } catch {} c.remove();
+  location.href = 'scriptable:///run/Mi%20plato?d=' + encodeURIComponent(j);
 }
 const saved = t => WEB && widOn && S.date === today() ? toast(t, 'Actualizar', () => A.widget()) : toast(t);
 const avisosHelp = () => `<details id="avi"><summary>Avisos para apuntar las comidas</summary><div style="display:grid;gap:12px"><p>Tu iPhone te avisa a la hora de cada comida. Si ya la has apuntado y has tocado «Actualizar», ese día no te avisa.</p>
@@ -240,7 +243,7 @@ const widgetHelp = () => `<details id="wid"><summary>Widget para tu iPhone</summ
 <p><b>1.</b> Instala <a href="https://apps.apple.com/app/id1405459188" target="_blank" rel="noopener">Scriptable</a>.</p>
 <p><b>2.</b> Copia el widget.</p><button data-a="wcopy">Copiar el widget</button>
 <p><b>3.</b> Abre Scriptable con este botón y pega en la hoja en blanco. Toca el título de arriba, ponle de nombre <b>Mi plato</b>, igual que aquí, y ciérrala.</p><button data-a="wadd">Abrir Scriptable</button>
-<p><b>4.</b> Vuelve aquí y envía tus datos.</p><button data-a="widget">Enviar mis datos al widget</button>
+<p><b>4.</b> Vuelve aquí y envía tus datos.</p><button data-a="widget">Enviar mis datos al widget</button><p class="soft">Si Scriptable se abre y no dice «Datos recibidos», toca allí el script Mi plato y permite pegar.</p>
 <p><b>5.</b> En la pantalla de inicio, mantén pulsado un hueco, toca Editar y Añadir widget, y elige Scriptable. Después mantén pulsado el widget, toca Editar widget y en Script elige <b>Mi plato</b>.</p>
 <p class="soft">No se actualiza solo: cuando apuntes algo, toca «${updText()}». El iPhone puede tardar unos minutos en cambiarlo.</p></div></details>`;
 
@@ -479,7 +482,7 @@ const A = {
   },
   async wcopy() { if (!wsrc) { await loadWidget(); return toast(wsrc ? 'Ya está listo. Toca otra vez para copiarlo.' : 'No he podido cargarlo. Revisa la conexión.'); } navigator.clipboard.writeText(wsrc).then(() => toast('Copiado. Ahora ábrelo en Scriptable.'), () => toast('No he podido copiar.')); },
   wadd() { location.href = 'scriptable:///add'; },
-  widget() { const first = !widOn; widOn = true; try { localStorage.setItem('widget', '1'); } catch {} location.href = widgetUrl(); if (!first) render(); },
+  widget() { const first = !widOn; widOn = true; try { localStorage.setItem('widget', '1'); } catch {} sendWidget(); if (!first) render(); },
   async entkey(v, b) { const k = $('ghkey').value.trim(); if (!k) return toast('Pega primero la clave.'); b.disabled = true; b.textContent = 'Probando…'; const e = await WO.connect(k); toast(e || 'Conectado con GitHub.'); $('ghkey')?.blur(); if (e) { b.disabled = false; b.textContent = 'Conectar y probar'; return; } render(true); syncEnt(true); },
   async entsync(v, b) { b.disabled = true; const n = L.workouts(S.ent).length; await syncEnt(true); const k = L.workouts(S.ent).length - n; toast(entErr || (k > 0 ? `${k} ${k === 1 ? 'entreno nuevo' : 'entrenos nuevos'}` : 'No hay entrenos nuevos.')); b.disabled = false; },
   entcopy(v) { navigator.clipboard.writeText(WO[v]()).then(() => toast('Copiado. Pégalo en Atajos.'), () => toast('No he podido copiar.')); },
@@ -490,7 +493,7 @@ const A = {
   avisos() {
     if (avOn().some(k => !av.h[k])) return toast('Pon la hora de cada aviso activado.');
     if (!av.act && !avOn().length) return toast('Activa al menos un aviso.');
-    av.act = true; avSave(); widOn = true; try { localStorage.setItem('widget', '1'); } catch {} location.href = widgetUrl(true);
+    av.act = true; avSave(); widOn = true; try { localStorage.setItem('widget', '1'); } catch {} sendWidget(true);
   },
   menu: makeMenu, ask(v) { ask(v); },
   usemenu(v) { const [i, j] = v.split('-').map(Number), m = S.menu.dias[i].comidas[j]; store({ name: m.nombre, tipo: m.tipo, text: m.detalle, items: [{ n: m.nombre, g: 100, kcal: m.kcal, p: m.p, c: m.c, f: m.f, fib: m.fib }] }, today()).then(id => id && toast('Apuntado en hoy', 'Deshacer', () => putDay(today(), { meals: { [id]: null } }))); },
