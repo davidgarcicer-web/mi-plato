@@ -215,6 +215,23 @@ Responde solo con JSON: {"dias":[{"comidas":[{"tipo":"des|com|cen|sna","nombre":
   S.busy = ''; render(true);
 }
 
+/* ---------- Widget de iPhone (Scriptable), solo en la versión web ---------- */
+let wsrc = '', widOn = false; try { widOn = !!localStorage.getItem('widget'); } catch {}
+const loadWidget = () => wsrc || fetch('widget.txt').then(r => r.ok ? r.text() : '').then(t => wsrc = t).catch(() => {});
+function widgetUrl() { // los datos van dentro del enlace, de app a app: no pasan por internet
+  const pl = thePlan(), t = L.total(S.days[today()]);
+  const x = { d: today(), t: Date.now(), k: pl.kcal, e: Math.round(t.kcal), p: Math.round(t.p), pm: pl.p, r: calm() ? null : L.streak(S.days).n };
+  return 'scriptable:///run/Mi%20plato?d=' + encodeURIComponent(JSON.stringify(x));
+}
+const saved = t => WEB && widOn && S.date === today() ? toast(t, 'Actualizar widget', () => A.widget()) : toast(t);
+const widgetHelp = () => `<details id="wid"><summary>Widget para tu iPhone</summary><div style="display:grid;gap:12px"><p>Enseña las kcal que te quedan, tu proteína${calm() ? '' : ' y tu racha'} sin abrir la app. Usa Scriptable, una app gratuita. Tus datos no salen del iPhone.</p>
+<p><b>1.</b> Instala <a href="https://apps.apple.com/app/id1405459188" target="_blank" rel="noopener">Scriptable</a>.</p>
+<p><b>2.</b> Copia el widget.</p><button data-a="wcopy">Copiar el widget</button>
+<p><b>3.</b> Abre Scriptable con este botón y pega en la hoja en blanco. Toca el título de arriba, ponle de nombre <b>Mi plato</b>, igual que aquí, y ciérrala.</p><button data-a="wadd">Abrir Scriptable</button>
+<p><b>4.</b> Vuelve aquí y envía tus datos.</p><button data-a="widget">Enviar mis datos al widget</button>
+<p><b>5.</b> En la pantalla de inicio, mantén pulsado un hueco, toca Editar y Añadir widget, y elige Scriptable. Después mantén pulsado el widget, toca Editar widget y en Script elige <b>Mi plato</b>.</p>
+<p class="soft">No se actualiza solo: cuando apuntes algo, toca «Actualizar widget». El iPhone puede tardar unos minutos en cambiarlo.</p></div></details>`;
+
 /* ---------- Pantallas ---------- */
 function plate(left, frac) {
   const r = 104, C = 2 * Math.PI * r, over = left < 0;
@@ -233,7 +250,7 @@ function hoy() {
   const agua = d?.agua || 0;
   return `<section class="card">${plate(pl.kcal - t.kcal, t.kcal / pl.kcal)}<p class="soft" style="text-align:center">Llevas ${n0(t.kcal)} de ${n0(pl.kcal)} kcal</p>${macs(t, pl)}</section>
 <div class="quick">${S.img ? `<button data-a="qfoto">${IC.cam}Foto</button>` : `<button data-a="add">${IC.pen}Apuntar</button>`}<button data-a="qcod">${IC.cod}Código</button><button data-a="add">${IC.pen}Escribir</button></div>
-${isT ? streakCard() : ''}${adaptCard()}<section><h2>Comidas</h2>${ms.length ? '<div class="list">' + Object.keys(TIPOS).flatMap(k => ms.filter(m => m.tipo === k)).map(m => `<button class="meal" data-a="edit" data-v="${esc(m.id)}"><div><b>${esc(m.name)}</b><span>${TIPOS[m.tipo]} · ${n0(m.p)} g de proteína</span></div><strong>${n0(m.kcal)}</strong></button>`).join('') + '</div>' : `<div class="card"><p class="soft">Todavía no has apuntado nada. Haz una foto a tu próxima comida y yo calculo el resto.</p></div>`}</section>
+${WEB && widOn && isT ? '<button data-a="widget" style="background:var(--card);color:var(--red)">Actualizar widget</button>' : ''}${isT ? streakCard() : ''}${adaptCard()}<section><h2>Comidas</h2>${ms.length ? '<div class="list">' + Object.keys(TIPOS).flatMap(k => ms.filter(m => m.tipo === k)).map(m => `<button class="meal" data-a="edit" data-v="${esc(m.id)}"><div><b>${esc(m.name)}</b><span>${TIPOS[m.tipo]} · ${n0(m.p)} g de proteína</span></div><strong>${n0(m.kcal)}</strong></button>`).join('') + '</div>' : `<div class="card"><p class="soft">Todavía no has apuntado nada. Haz una foto a tu próxima comida y yo calculo el resto.</p></div>`}</section>
 <section class="card"><div class="row sp"><h3>Agua</h3><span>${n1(agua / 1000)} de ${n1(pl.agua / 1000)} l</span></div><div class="bar"><i style="width:${Math.min(100, agua / pl.agua * 100)}%;background:light-dark(#0071c7,#64b5ff)"></i></div><div class="g2"><button data-a="agua" data-v="250">+ 1 vaso</button><button data-a="agua" data-v="500">+ ½ litro</button></div>${agua ? '<button class="txt" data-a="agua" data-v="-250">Quitar un vaso</button>' : ''}</section>
 <p class="soft">Fibra: ${n0(t.fib)} de ${pl.fib} g.</p>`;
 }
@@ -304,7 +321,7 @@ function planV() {
 <section class="card"><h3>Tamaño de la letra</h3>${seg('z', { 1: 'Normal', 1.12: 'Grande', 1.25: 'Muy grande' }, String(zoom))}</section>
 <section><div class="row sp"><h2>Menú de 3 días</h2>${m && S.busy !== 'menu' ? '<button class="txt" data-a="menu">Hacer otro</button>' : ''}</div>${S.busy === 'menu' ? '<p>Preparando tu menú. Puede tardar un minuto.</p><div class="row"><button data-a="stop">Parar</button></div>' : m ? m.dias.map((d, i) => `<details ${i ? '' : 'open'}><summary>Día ${i + 1}: ${n0(d.comidas.reduce((s, x) => s + num(x.kcal), 0))} kcal, ${n0(d.comidas.reduce((s, x) => s + num(x.p), 0))} g de proteína</summary>${d.comidas.map((x, j) => `<div class="meal"><div><b>${esc(x.nombre)}</b><span>${TIPOS[x.tipo]} · ${n0(x.kcal)} kcal</span><span>${esc(x.detalle)}</span></div><button data-a="usemenu" data-v="${i}-${j}">Apuntar</button></div>`).join('')}</details>`).join('') + (m.compra?.length ? `<details><summary>Lista de la compra</summary><ul>${m.compra.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : '') : `<div class="card"><p>Un menú que cuadra con tus calorías, tus gustos y tus alergias, con su lista de la compra.</p><button class="main" data-a="menu">Crear mi menú</button></div>`}</section>
 ${WEB ? `<section class="card"><h3>Clave de Gemini</h3><p class="soft">${WEB.hasKey() ? 'Guardada en este iPhone. La IA ya funciona.' : 'Sin clave, la app cuenta calorías con códigos y a mano. Para fotos, menús y chat, pega aquí tu clave.'} <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Conseguir la clave</a></p><input id="gkey" type="password" autocomplete="off" aria-label="Clave de Gemini" placeholder="Pega tu clave"><button data-a="key">${WEB.hasKey() ? 'Cambiar clave' : 'Guardar y probar'}</button><p class="soft">Las fotos y, en el chat y los menús, tus datos del plan se envían a Google para responderte.</p></section>` : ''}
-<details><summary>Copia de seguridad</summary><div style="display:grid;gap:10px"><p class="soft">${WEB ? 'Tus datos viven solo en este iPhone. Guarda una copia de vez en cuando.' : 'Sirve para llevar tus datos a la versión de tu iPhone.'}</p><button data-a="export">Copiar mis datos</button><label>Recuperar una copia<textarea id="imp" placeholder="Pega aquí tus datos"></textarea></label><button data-a="import">Recuperar</button></div></details>
+${WEB ? widgetHelp() : ''}<details><summary>Copia de seguridad</summary><div style="display:grid;gap:10px"><p class="soft">${WEB ? 'Tus datos viven solo en este iPhone. Guarda una copia de vez en cuando.' : 'Sirve para llevar tus datos a la versión de tu iPhone.'}</p><button data-a="export">Copiar mis datos</button><label>Recuperar una copia<textarea id="imp" placeholder="Pega aquí tus datos"></textarea></label><button data-a="import">Recuperar</button></div></details>
 <details><summary>En qué se basa y sus límites</summary><div style="display:grid;gap:10px"><p>El gasto en reposo usa la ecuación de <a href="https://doi.org/10.1093/ajcn/51.2.241">Mifflin-St Jeor</a>. La proteína, 1,6 g por kilo si buscas cambiar de peso o entrenas fuerza, sigue este <a href="https://doi.org/10.1136/bjsports-2017-097608">metaanálisis</a> sobre masa muscular.</p><p>Las calorías de una foto son una estimación: en <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC12513282/">un estudio</a> los mejores modelos fallaban de media un 36 % por plato. Describir ingredientes y cantidades <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC12655113">reduce mucho el error</a>.</p><p>Los productos con código de barras vienen de <a href="https://world.openfoodfacts.org">Open Food Facts</a> (licencia ODbL), con los vendidos en España a fecha de diciembre de 2026. Los rellenan voluntarios: compara con la etiqueta si algo te extraña.</p><p>Esta app usa IA y no sustituye a un médico ni a un dietista-nutricionista.</p></div></details>`;
 }
 
@@ -384,7 +401,7 @@ function toast(t, label, fn) { clearTimeout(tt); const b = $('toast'); b.textCon
 
 /* ---------- Acciones ---------- */
 const A = {
-  tab(v) { S.tab = v; S.date = today(); render(true); v === 'nutri' && S.chat.length ? bottom() : $('scroll').scrollTop = 0; },
+  tab(v) { if (v === 'plan' && WEB) loadWidget(); S.tab = v; S.date = today(); render(true); v === 'nutri' && S.chat.length ? bottom() : $('scroll').scrollTop = 0; },
   day(v) { S.date = shift(S.date, +v); if (S.date > today()) S.date = today(); if (S.date < shift(today(), -400)) S.date = shift(today(), -400); render(true); },
   add() { openAdd(); }, close, stop() { ctl?.abort(); }, photo() { keep(); shoot('food'); }, scan() { keep(); shoot('code', true); }, label() { keep(); shoot('label', true); },
   qfoto() { S.sheet = null; shoot('food', true); }, qcod() { openAdd({ mode: 'cod' }); loadZx().catch(() => {}); }, find() { S.sheet.miss = false; lookup($('ean').value); }, analyze() { keep(); analyze(); },
@@ -395,8 +412,8 @@ const A = {
   rec(v) { const m = rec[+v]; S.sheet.res = { name: m.name, items: m.items.map(i => ({ ...i })), min: 0, max: 0, ask: '' }; S.sheet.text = m.text || ''; Object.assign(S.sheet, { edit: m.edit, code: m.code, pack: m.pack }); sheet(); },
   mult(v) { keep(); for (const i of S.sheet.res.items) for (const k of ['g', 'kcal', 'p', 'c', 'f', 'fib']) i[k] *= +v; S.sheet.edit = true; const y = $('sheet').scrollTop; sheet(); $('sheet').scrollTop = y; },
   delitem(v) { keep(); S.sheet.res.items.splice(+v, 1); S.sheet.edit = true; sheet(); },
-  async savemeal(v, b) { keep(); const s = S.sheet; if (!s.res.items.length) { s.err = 'Añade al menos un alimento.'; return sheet(); } b.disabled = true; const ok = await store({ name: s.res.name.trim() || 'Comida', tipo: s.tipo, items: s.res.items, edit: !!s.edit, text: s.text.slice(0, 500), t: s.t || 0, code: s.code || '', pack: !!s.pack }, s.date, s.id); if (ok) { close(); toast('Guardado'); celebrate(); } else b.disabled = false; },
-  async savemano(v, b) { const g = k => num($('m-' + k).value), s = S.sheet; if (!g('kcal')) return toast('Escribe al menos las kcal.'); const name = $('m-name').value.trim() || 'Comida'; b.disabled = true; const ok = await store({ name, tipo: s.tipo, edit: true, items: [{ n: name, g: g('g') || 100, kcal: g('kcal'), p: g('p'), c: g('c'), f: g('f'), fib: g('fib') }] }, s.date); if (ok) { close(); toast('Guardado'); celebrate(); } else b.disabled = false; },
+  async savemeal(v, b) { keep(); const s = S.sheet; if (!s.res.items.length) { s.err = 'Añade al menos un alimento.'; return sheet(); } b.disabled = true; const ok = await store({ name: s.res.name.trim() || 'Comida', tipo: s.tipo, items: s.res.items, edit: !!s.edit, text: s.text.slice(0, 500), t: s.t || 0, code: s.code || '', pack: !!s.pack }, s.date, s.id); if (ok) { close(); saved('Guardado'); celebrate(); } else b.disabled = false; },
+  async savemano(v, b) { const g = k => num($('m-' + k).value), s = S.sheet; if (!g('kcal')) return toast('Escribe al menos las kcal.'); const name = $('m-name').value.trim() || 'Comida'; b.disabled = true; const ok = await store({ name, tipo: s.tipo, edit: true, items: [{ n: name, g: g('g') || 100, kcal: g('kcal'), p: g('p'), c: g('c'), f: g('f'), fib: g('fib') }] }, s.date); if (ok) { close(); saved('Guardado'); celebrate(); } else b.disabled = false; },
   async again() { keep(); const s = S.sheet; if (await store({ name: s.res.name, tipo: s.tipo, items: s.res.items, edit: !!s.edit }, today())) { close(); toast('Añadido a hoy'); } },
   async delmeal() { const { id, date } = S.sheet, m = { ...S.days[date].meals[id] }; if (await putDay(date, { meals: { [id]: null } })) { close(); toast('Comida borrada', 'Deshacer', () => putDay(date, { meals: { [id]: m } })); } },
   peso() { openAdd({ mode: 'peso', date: today() }); },
@@ -423,6 +440,9 @@ const A = {
     for (const [k, x] of Object.entries(d.docs)) if (x && /^(profile|weights|menu|chat|prods|logros|day-\d{4}-\d\d-\d\d)$/.test(k)) ok = await put(k, x, true) && ok;
     if (ok) { S.form = null; S.tab = 'hoy'; } toast(ok ? 'Datos recuperados' : 'Algo no se ha podido guardar.'); document.activeElement?.blur(); render(true);
   },
+  async wcopy() { if (!wsrc) { await loadWidget(); return toast(wsrc ? 'Ya está listo. Toca otra vez para copiarlo.' : 'No he podido cargarlo. Revisa la conexión.'); } navigator.clipboard.writeText(wsrc).then(() => toast('Copiado. Ahora ábrelo en Scriptable.'), () => toast('No he podido copiar.')); },
+  wadd() { location.href = 'scriptable:///add'; },
+  widget() { const first = !widOn; widOn = true; try { localStorage.setItem('widget', '1'); } catch {} location.href = widgetUrl(); if (!first) render(); },
   menu: makeMenu, ask(v) { ask(v); },
   usemenu(v) { const [i, j] = v.split('-').map(Number), m = S.menu.dias[i].comidas[j]; store({ name: m.nombre, tipo: m.tipo, text: m.detalle, items: [{ n: m.nombre, g: 100, kcal: m.kcal, p: m.p, c: m.c, f: m.f, fib: m.fib }] }, today()).then(id => id && toast('Apuntado en hoy', 'Deshacer', () => putDay(today(), { meals: { [id]: null } }))); },
   clear() { const old = S.chat; put('chat', { turns: [] }, true); toast('Conversación vaciada', 'Deshacer', () => put('chat', { turns: old }, true)); },
