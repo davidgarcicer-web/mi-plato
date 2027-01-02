@@ -5,7 +5,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const n0 = v => Math.round(num(v)).toLocaleString('es-ES'), n1 = v => num(v).toLocaleString('es-ES', { maximumFractionDigits: 1 });
 const TIPOS = { des: 'Desayuno', com: 'Comida', cen: 'Cena', sna: 'Picoteo' };
 const fecha = (d, o) => { const [y, m, x] = d.split('-').map(Number); return new Date(y, m - 1, x).toLocaleDateString('es-ES', o); };
-const S = { tab: 'hoy', date: today(), last: today(), profile: null, weights: {}, days: {}, menu: null, prods: {}, logros: {}, chat: [], seen: {}, base: null, db: null, sample: null, img: null, form: null, sheet: null, busy: '', stale: false };
+const S = { tab: 'hoy', date: today(), last: today(), profile: null, ent: {}, weights: {}, days: {}, menu: null, prods: {}, logros: {}, chat: [], seen: {}, base: null, db: null, sample: null, img: null, form: null, sheet: null, busy: '', stale: false };
 
 /* ---------- Datos ---------- */
 const queue = {};
@@ -42,7 +42,7 @@ async function boot() {
   const got = (k, snap) => { if (!snap.metadata.fromCache) { S.seen[k] = 'ok'; if (S.seen.profile === 'ok' && S.seen.days === 'ok') { clearTimeout(timer); S.stale = false; } } else S.seen[k] ||= 'cache'; render(); };
   const err = () => { clearTimeout(timer); S.db = null; fail('Se ha perdido la conexión con tus datos. Cierra la página y vuelve a abrirla.'); };
   const doc = (k, f) => col.doc(k).onSnapshot(s => { f(s.exists ? s.data() : null); got(k, s); }, err);
-  doc('profile', d => S.profile = d); doc('weights', d => S.weights = d?.kg || {}); doc('menu', d => S.menu = d); doc('logros', d => S.logros = d?.by || {}); doc('prods', d => S.prods = d?.by || {}); doc('chat', d => { if (S.busy !== 'chat') S.chat = d?.turns ? [...d.turns] : []; });
+  doc('profile', d => S.profile = d); doc('weights', d => S.weights = d?.kg || {}); doc('menu', d => S.menu = d); doc('logros', d => S.logros = d?.by || {}); doc('entrenos', d => { S.ent = d?.by || {}; syncEnt(); }); doc('prods', d => S.prods = d?.by || {}); doc('chat', d => { if (S.busy !== 'chat') S.chat = d?.turns ? [...d.turns] : []; });
   col.where('date', '>=', shift(today(), -400)).onSnapshot(q => { S.days = Object.fromEntries(q.docs.map(x => [x.data().date, x.data()])); got('days', q); }, err);
 }
 function fail(t) { $('head').innerHTML = `<h1>Mi plato</h1><p>${esc(t)}</p>`; }
@@ -175,6 +175,7 @@ Gustos, alergias y horarios: ${p.notas || 'sin indicar'}.
 Salud marcada: ${Object.entries({ emb: 'embarazo o lactancia', tca: 'antecedentes de trastorno alimentario', med: 'diabetes con medicación u otra condición o medicación', renal: 'enfermedad renal' }).filter(([k]) => p.salud?.[k]).map(x => x[1]).join(', ') || 'nada'}.
 Plan diario: ${pl.kcal} kcal, proteína ${pl.p} g, hidratos ${pl.c} g, grasa ${pl.f} g, fibra ${pl.fib} g. Mínimo de seguridad: ${pl.suelo} kcal.
 Hoy lleva ${n0(t.kcal)} kcal, P${n0(t.p)} C${n0(t.c)} G${n0(t.f)}. Le quedan ${n0(pl.kcal - t.kcal)} kcal.
+Entrenos de los últimos 14 días (ya incluidos en el plan por el nivel de actividad, no sumes calorías por ellos): ${L.workouts(S.ent).filter(e => e.d >= shift(today(), -13)).map(e => e.d + ' ' + e.n + (e.m ? ' ' + e.m + ' min' : '')).join('; ') || '(sin registros)'}
 Registro de los últimos 14 días:\n${rows.join('\n') || '(sin registros)'}
 Pesos recientes: ${L.points(S.weights).slice(-12).map(q => q.d + ' ' + q.kg).join('; ') || '(sin pesos)'}`;
 }
@@ -232,6 +233,28 @@ const widgetHelp = () => `<details id="wid"><summary>Widget para tu iPhone</summ
 <p><b>5.</b> En la pantalla de inicio, mantén pulsado un hueco, toca Editar y Añadir widget, y elige Scriptable. Después mantén pulsado el widget, toca Editar widget y en Script elige <b>Mi plato</b>.</p>
 <p class="soft">No se actualiza solo: cuando apuntes algo, toca «Actualizar widget». El iPhone puede tardar unos minutos en cambiarlo.</p></div></details>`;
 
+/* ---------- Entrenos del Apple Watch, solo en la versión web ---------- */
+const WO = WEB?.workouts; let entAt = 0, entErr = '';
+async function syncEnt(force) { // trae los avisos nuevos; un entreno borrado queda a null y no vuelve
+  if (!WO?.on() || (!force && Date.now() - entAt < 6e4)) return; entAt = Date.now();
+  try {
+    const last = Math.max(0, ...Object.values(S.ent).filter(Boolean).map(e => e.t)), neu = L.sessions(await WO.events((last || Date.now() - 27 * 864e5) - 864e5)).filter(e => !(e.id in S.ent));
+    const was = entErr; entErr = '';
+    if (neu.length) await put('entrenos', { by: Object.fromEntries(neu.map(({ id, ...e }) => [id, e])) }); else if (was || force) render();
+  } catch (e) { entErr = e?.code === 'offline' ? '' : WO.why(e); if (force || entErr) render(); }
+}
+const hora = t => new Date(t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+function entList() {
+  const w = L.workouts(S.ent).filter(e => e.d === S.date); if (!w.length) return '';
+  return `<section><h2>Entrenos</h2><div class="list">${w.map(e => `<div class="meal"><div><b>${esc(e.n)}</b><span>${hora(e.t)}${e.m ? ` · ${n0(e.m)} min` : ''}</span></div><button class="txt" data-a="delent" data-v="${esc(e.id)}" aria-label="Borrar ${esc(e.n)}">Borrar</button></div>`).join('')}</div><p class="soft">Ya están contados: tus calorías incluyen la actividad que elegiste en tus datos, así que no hace falta comer más por haber entrenado.</p></section>`;
+}
+function nivelCard() {
+  const x = calm() ? null : L.nivel(S.profile, S.ent); if (!x) return '';
+  const np = L.plan({ ...S.profile, act: x.act, k: 1 }, S.profile.kgPlan || S.profile.kg);
+  return `<div class="note"><h3>¿Ajustamos tu actividad?</h3><p>En las últimas 4 semanas has entrenado unos ${n1(x.n)} días por semana, y en tus datos pone «${esc(L.ACT[S.profile.act][1])}». Encaja mejor «${esc(L.ACT[x.act][1])}», con ${n0(np.kcal)} kcal al día en vez de ${n0(thePlan().kcal)}.</p><button class="main" data-a="nivel" data-v="${x.act}">Cambiarlo</button><button class="txt" data-a="nivelno">Dejarlo como está</button></div>`;
+}
+const entHelp = () => !WO ? '' : `<details id="ent"><summary>Entrenos del Apple Watch</summary><div style="display:grid;gap:12px">${WO.on() ? `<p>${entErr ? esc(entErr) : 'Conectado. Al abrir Mi plato aparecen tus entrenos nuevos.'}</p><button data-a="entsync">Buscar entrenos ahora</button><p class="soft">Estos dos datos se pegan en el atajo de tu iPhone. La clave es secreta: no la compartas.</p><button data-a="entcopy" data-v="url">Copiar la dirección</button><button data-a="entcopy" data-v="auth">Copiar la clave para Atajos</button><button class="txt" data-a="entoff">Desconectar</button>` : `<p>Atajos anota en tu GitHub privado el tipo de entreno y su hora de inicio y fin, y Mi plato lo lee. No sale nada más de tu iPhone.</p><label>Clave de GitHub<input id="ghkey" type="password" autocomplete="off" placeholder="Pega tu clave"></label><button data-a="entkey">Conectar y probar</button>`}</div></details>`;
+
 /* ---------- Pantallas ---------- */
 function plate(left, frac) {
   const r = 104, C = 2 * Math.PI * r, over = left < 0;
@@ -250,7 +273,7 @@ function hoy() {
   const agua = d?.agua || 0;
   return `<section class="card">${plate(pl.kcal - t.kcal, t.kcal / pl.kcal)}<p class="soft" style="text-align:center">Llevas ${n0(t.kcal)} de ${n0(pl.kcal)} kcal</p>${macs(t, pl)}</section>
 <div class="quick">${S.img ? `<button data-a="qfoto">${IC.cam}Foto</button>` : `<button data-a="add">${IC.pen}Apuntar</button>`}<button data-a="qcod">${IC.cod}Código</button><button data-a="add">${IC.pen}Escribir</button></div>
-${WEB && widOn && isT ? '<button data-a="widget" style="background:var(--card);color:var(--red)">Actualizar widget</button>' : ''}${isT ? streakCard() : ''}${adaptCard()}<section><h2>Comidas</h2>${ms.length ? '<div class="list">' + Object.keys(TIPOS).flatMap(k => ms.filter(m => m.tipo === k)).map(m => `<button class="meal" data-a="edit" data-v="${esc(m.id)}"><div><b>${esc(m.name)}</b><span>${TIPOS[m.tipo]} · ${n0(m.p)} g de proteína</span></div><strong>${n0(m.kcal)}</strong></button>`).join('') + '</div>' : `<div class="card"><p class="soft">Todavía no has apuntado nada. Haz una foto a tu próxima comida y yo calculo el resto.</p></div>`}</section>
+${WEB && widOn && isT ? '<button data-a="widget" style="background:var(--card);color:var(--red)">Actualizar widget</button>' : ''}${isT ? streakCard() : ''}${adaptCard()}<section><h2>Comidas</h2>${ms.length ? '<div class="list">' + Object.keys(TIPOS).flatMap(k => ms.filter(m => m.tipo === k)).map(m => `<button class="meal" data-a="edit" data-v="${esc(m.id)}"><div><b>${esc(m.name)}</b><span>${TIPOS[m.tipo]} · ${n0(m.p)} g de proteína</span></div><strong>${n0(m.kcal)}</strong></button>`).join('') + '</div>' : `<div class="card"><p class="soft">Todavía no has apuntado nada. Haz una foto a tu próxima comida y yo calculo el resto.</p></div>`}</section>${entList()}
 <section class="card"><div class="row sp"><h3>Agua</h3><span>${n1(agua / 1000)} de ${n1(pl.agua / 1000)} l</span></div><div class="bar"><i style="width:${Math.min(100, agua / pl.agua * 100)}%;background:light-dark(#0071c7,#64b5ff)"></i></div><div class="g2"><button data-a="agua" data-v="250">+ 1 vaso</button><button data-a="agua" data-v="500">+ ½ litro</button></div>${agua ? '<button class="txt" data-a="agua" data-v="-250">Quitar un vaso</button>' : ''}</section>
 <p class="soft">Fibra: ${n0(t.fib)} de ${pl.fib} g.</p>`;
 }
@@ -284,7 +307,7 @@ function adaptCard() {
   const p = S.profile, pl = thePlan(), a = L.adapt(p, pl, S.days, S.weights);
   if (a.listo && a.cambia) { const np = L.plan({ ...p, k: a.k }, cur()); return `<div class="note"><h3>Tu plan puede afinarse</h3><p>En las últimas semanas has comido unas ${n0(a.media)} kcal al día y tu peso ha cambiado ${n1(a.semana)} kg por semana. Con eso, tu gasto real ronda las ${n0(a.tdee)} kcal, no ${n0(pl.tdee)}. Tu objetivo pasaría de ${n0(pl.kcal)} a ${n0(np.kcal)} kcal.</p><button class="main" data-a="adapt" data-v="${a.k}">Ajustar mi plan</button></div>`; }
   if (Math.abs(cur() - (p.kgPlan || p.kg)) >= 3) return `<div class="note"><h3>Has cambiado de peso</h3><p>Conviene recalcular el plan con tu peso actual, ${n1(cur())} kg.</p><button class="main" data-a="adapt" data-v="${p.k || 1}">Recalcular</button></div>`;
-  return '';
+  return nivelCard();
 }
 
 function prog() {
@@ -321,7 +344,7 @@ function planV() {
 <section class="card"><h3>Tamaño de la letra</h3>${seg('z', { 1: 'Normal', 1.12: 'Grande', 1.25: 'Muy grande' }, String(zoom))}</section>
 <section><div class="row sp"><h2>Menú de 3 días</h2>${m && S.busy !== 'menu' ? '<button class="txt" data-a="menu">Hacer otro</button>' : ''}</div>${S.busy === 'menu' ? '<p>Preparando tu menú. Puede tardar un minuto.</p><div class="row"><button data-a="stop">Parar</button></div>' : m ? m.dias.map((d, i) => `<details ${i ? '' : 'open'}><summary>Día ${i + 1}: ${n0(d.comidas.reduce((s, x) => s + num(x.kcal), 0))} kcal, ${n0(d.comidas.reduce((s, x) => s + num(x.p), 0))} g de proteína</summary>${d.comidas.map((x, j) => `<div class="meal"><div><b>${esc(x.nombre)}</b><span>${TIPOS[x.tipo]} · ${n0(x.kcal)} kcal</span><span>${esc(x.detalle)}</span></div><button data-a="usemenu" data-v="${i}-${j}">Apuntar</button></div>`).join('')}</details>`).join('') + (m.compra?.length ? `<details><summary>Lista de la compra</summary><ul>${m.compra.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : '') : `<div class="card"><p>Un menú que cuadra con tus calorías, tus gustos y tus alergias, con su lista de la compra.</p><button class="main" data-a="menu">Crear mi menú</button></div>`}</section>
 ${WEB ? `<section class="card"><h3>Clave de Gemini</h3><p class="soft">${WEB.hasKey() ? 'Guardada en este iPhone. La IA ya funciona.' : 'Sin clave, la app cuenta calorías con códigos y a mano. Para fotos, menús y chat, pega aquí tu clave.'} <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Conseguir la clave</a></p><input id="gkey" type="password" autocomplete="off" aria-label="Clave de Gemini" placeholder="Pega tu clave"><button data-a="key">${WEB.hasKey() ? 'Cambiar clave' : 'Guardar y probar'}</button><p class="soft">Las fotos y, en el chat y los menús, tus datos del plan se envían a Google para responderte.</p></section>` : ''}
-${WEB ? widgetHelp() : ''}<details><summary>Copia de seguridad</summary><div style="display:grid;gap:10px"><p class="soft">${WEB ? 'Tus datos viven solo en este iPhone. Guarda una copia de vez en cuando.' : 'Sirve para llevar tus datos a la versión de tu iPhone.'}</p><button data-a="export">Copiar mis datos</button><label>Recuperar una copia<textarea id="imp" placeholder="Pega aquí tus datos"></textarea></label><button data-a="import">Recuperar</button></div></details>
+${WEB ? widgetHelp() : ''}${entHelp()}<details><summary>Copia de seguridad</summary><div style="display:grid;gap:10px"><p class="soft">${WEB ? 'Tus datos viven solo en este iPhone. Guarda una copia de vez en cuando.' : 'Sirve para llevar tus datos a la versión de tu iPhone.'}</p><button data-a="export">Copiar mis datos</button><label>Recuperar una copia<textarea id="imp" placeholder="Pega aquí tus datos"></textarea></label><button data-a="import">Recuperar</button></div></details>
 <details><summary>En qué se basa y sus límites</summary><div style="display:grid;gap:10px"><p>El gasto en reposo usa la ecuación de <a href="https://doi.org/10.1093/ajcn/51.2.241">Mifflin-St Jeor</a>. La proteína, 1,6 g por kilo si buscas cambiar de peso o entrenas fuerza, sigue este <a href="https://doi.org/10.1136/bjsports-2017-097608">metaanálisis</a> sobre masa muscular.</p><p>Las calorías de una foto son una estimación: en <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC12513282/">un estudio</a> los mejores modelos fallaban de media un 36 % por plato. Describir ingredientes y cantidades <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC12655113">reduce mucho el error</a>.</p><p>Los productos con código de barras vienen de <a href="https://world.openfoodfacts.org">Open Food Facts</a> (licencia ODbL), con los vendidos en España a fecha de diciembre de 2026. Los rellenan voluntarios: compara con la etiqueta si algo te extraña.</p><p>Esta app usa IA y no sustituye a un médico ni a un dietista-nutricionista.</p></div></details>`;
 }
 
@@ -355,7 +378,7 @@ function render(force) {
   dirty = false;
   const onb = !S.profile || S.form;
   document.querySelector('nav').hidden = onb; $('dock').hidden = onb || S.tab !== 'nutri';
-  $('view').innerHTML = (S.stale ? '<p class="soft">Sin conexión con tus datos: puede que falte lo último.</p>' : '') + (onb ? setup() : { hoy, prog, plan: planV, nutri }[S.tab]());
+  const eo = $('ent')?.open; $('view').innerHTML = (S.stale ? '<p class="soft">Sin conexión con tus datos: puede que falte lo último.</p>' : '') + (onb ? setup() : { hoy, prog, plan: planV, nutri }[S.tab]()); if (eo && $('ent')) $('ent').open = true;
   document.querySelectorAll('nav [data-v]').forEach(b => b.dataset.v === S.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   $('send').textContent = S.busy === 'chat' ? 'Parar' : 'Enviar'; chart();
 }
@@ -431,18 +454,25 @@ const A = {
     if (await put('profile', p, true)) { if (moved) await put('weights', { kg: { [today()]: p.kg } }); S.profile = p; S.form = null; S.tab = 'plan'; render(true); $('scroll').scrollTop = 0; } else b.disabled = false;
   },
   async key(v, b) { const k = $('gkey').value.trim(); if (!k) return toast('Pega primero la clave.'); b.disabled = true; b.textContent = 'Probando…'; const e = await WEB.setKey(k); toast(e || 'Clave guardada. La IA ya funciona.'); $('gkey').blur(); render(true); },
-  export() { const d = { app: 'mi-plato', v: 1, docs: { profile: S.profile, weights: { kg: S.weights }, menu: S.menu, chat: { turns: S.chat }, prods: { by: S.prods }, logros: { by: S.logros }, ...Object.fromEntries(Object.entries(S.days).map(([k, x]) => ['day-' + k, x])) } }; navigator.clipboard.writeText(JSON.stringify(d)).then(() => toast('Copiado. Pégalo en Notas para guardarlo.'), () => toast('No he podido copiar.')); },
+  export() { const d = { app: 'mi-plato', v: 1, docs: { profile: S.profile, weights: { kg: S.weights }, menu: S.menu, chat: { turns: S.chat }, prods: { by: S.prods }, entrenos: { by: S.ent }, logros: { by: S.logros }, ...Object.fromEntries(Object.entries(S.days).map(([k, x]) => ['day-' + k, x])) } }; navigator.clipboard.writeText(JSON.stringify(d)).then(() => toast('Copiado. Pégalo en Notas para guardarlo.'), () => toast('No he podido copiar.')); },
   async import(v, b) {
     let d; try { d = JSON.parse($('imp').value); } catch {}
     if (d?.app !== 'mi-plato' || !d.docs?.profile) return toast('Esa copia no es válida o está incompleta.');
     if (!b.dataset.ok) { b.dataset.ok = 1; b.textContent = 'Confirmar: sustituye lo que coincida'; return; }
     b.disabled = true; let ok = true;
-    for (const [k, x] of Object.entries(d.docs)) if (x && /^(profile|weights|menu|chat|prods|logros|day-\d{4}-\d\d-\d\d)$/.test(k)) ok = await put(k, x, true) && ok;
+    for (const [k, x] of Object.entries(d.docs)) if (x && /^(profile|weights|menu|chat|prods|logros|entrenos|day-\d{4}-\d\d-\d\d)$/.test(k)) ok = await put(k, x, true) && ok;
     if (ok) { S.form = null; S.tab = 'hoy'; } toast(ok ? 'Datos recuperados' : 'Algo no se ha podido guardar.'); document.activeElement?.blur(); render(true);
   },
   async wcopy() { if (!wsrc) { await loadWidget(); return toast(wsrc ? 'Ya está listo. Toca otra vez para copiarlo.' : 'No he podido cargarlo. Revisa la conexión.'); } navigator.clipboard.writeText(wsrc).then(() => toast('Copiado. Ahora ábrelo en Scriptable.'), () => toast('No he podido copiar.')); },
   wadd() { location.href = 'scriptable:///add'; },
   widget() { const first = !widOn; widOn = true; try { localStorage.setItem('widget', '1'); } catch {} location.href = widgetUrl(); if (!first) render(); },
+  async entkey(v, b) { const k = $('ghkey').value.trim(); if (!k) return toast('Pega primero la clave.'); b.disabled = true; b.textContent = 'Probando…'; const e = await WO.connect(k); toast(e || 'Conectado con GitHub.'); $('ghkey')?.blur(); if (e) { b.disabled = false; b.textContent = 'Conectar y probar'; return; } render(true); syncEnt(true); },
+  async entsync(v, b) { b.disabled = true; const n = L.workouts(S.ent).length; await syncEnt(true); const k = L.workouts(S.ent).length - n; toast(entErr || (k > 0 ? `${k} ${k === 1 ? 'entreno nuevo' : 'entrenos nuevos'}` : 'No hay entrenos nuevos.')); b.disabled = false; },
+  entcopy(v) { navigator.clipboard.writeText(WO[v]()).then(() => toast('Copiado. Pégalo en Atajos.'), () => toast('No he podido copiar.')); },
+  entoff() { WO.off(); entErr = ''; render(true); toast('Desconectado. Tus entrenos guardados siguen aquí.'); },
+  async delent(v) { const e = S.ent[v]; if (await put('entrenos', { by: { [v]: null } })) toast('Entreno borrado', 'Deshacer', () => put('entrenos', { by: { [v]: e } })); },
+  async nivel(v) { const o = { act: S.profile.act, k: S.profile.k || 1 }; if (await put('profile', { act: v, k: 1 })) toast('Plan ajustado', 'Deshacer', () => put('profile', o)); },
+  nivelno() { put('profile', { nivelNo: today() }); },
   menu: makeMenu, ask(v) { ask(v); },
   usemenu(v) { const [i, j] = v.split('-').map(Number), m = S.menu.dias[i].comidas[j]; store({ name: m.nombre, tipo: m.tipo, text: m.detalle, items: [{ n: m.nombre, g: 100, kcal: m.kcal, p: m.p, c: m.c, f: m.f, fib: m.fib }] }, today()).then(id => id && toast('Apuntado en hoy', 'Deshacer', () => putDay(today(), { meals: { [id]: null } }))); },
   clear() { const old = S.chat; put('chat', { turns: [] }, true); toast('Conversación vaciada', 'Deshacer', () => put('chat', { turns: old }, true)); },
@@ -460,7 +490,7 @@ $('file').addEventListener('change', e => { const one = e.target.files[0], quick
 $('ask').addEventListener('submit', e => { e.preventDefault(); if (S.busy === 'chat') return ctl.abort(); const v = $('q').value; $('q').value = ''; ask(v); });
 $('q').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(pointer:fine)').matches) { e.preventDefault(); $('ask').requestSubmit(); } });
 $('sheet').addEventListener('cancel', e => { e.preventDefault(); close(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.last !== today()) { if (S.date === S.last) S.date = today(); S.last = today(); render(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.profile) syncEnt(); if (!document.hidden && S.last !== today()) { if (S.date === S.last) S.date = today(); S.last = today(); render(); } });
 const ro = new ResizeObserver(() => S.profile && chart()); ro.observe($('view'));
 const hot = window.claude?.hot;
 hot?.snapshot?.(() => { keep(); return { tab: S.tab, form: S.form, q: $('q').value, text: S.sheet?.text || '' }; });

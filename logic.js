@@ -126,6 +126,27 @@ const Logic = (() => {
     const s = streak(days).n, c = Object.values(days).reduce((n, d) => n + meals(d).length, 0);
     return Object.entries({ primera: c >= 1, r3: s >= 3, r7: s >= 7, r14: s >= 14, r30: s >= 30, r100: s >= 100, c50: c >= 50, prot: hits('p', days, pl) >= 5, fibra: hits('fib', days, pl) >= 5, agua: hits('agua', days, pl) >= 5, peso: points(weights).length >= 4, ajuste: !!p.kDesde }).filter(x => x[1]).map(x => x[0]);
   }
-  return { streak, monday, reto, awards, LOGROS, logged, ACT, num, iso, today, shift, dayNo, age, bmi, check, plan, meals, total, points, trend, adapt };
+  // Entrenos: cada aviso del reloj es «Inicio» o «Fin <tipo>» con su hora. Se emparejan; un fin sin inicio queda sin duración.
+  function sessions(ev) {
+    const r = []; let ini = 0, fin = 0;
+    for (const e of [...ev].sort((a, b) => a.t - b.t)) {
+      const m = /^\s*(inicio|fin)\b[\s:.-]*(.*)/i.exec(String(e.x || '').split('\n')[0]); if (!m) continue;
+      if (m[1].toLowerCase() === 'inicio') { ini = e.t; continue; }
+      const ok = ini && e.t - ini <= 6 * 36e5;
+      if (!ok && fin && e.t - fin < 3 * 6e4) continue; // el mismo fin avisado dos veces
+      r.push({ id: 'g' + e.id, t: ok ? ini : e.t, m: ok ? Math.max(1, Math.round((e.t - ini) / 6e4)) : 0, n: m[2].trim().slice(0, 40) || 'Entreno' }); ini = 0; fin = e.t;
+    }
+    return r;
+  }
+  const workouts = by => Object.entries(by || {}).filter(([, e]) => e).map(([id, e]) => ({ id, d: iso(new Date(e.t)), ...e })).sort((a, b) => a.t - b.t);
+  // El nivel de actividad ya incluye los entrenos: no se suman, pero tras 4 semanas se comprueba si el nivel elegido encaja.
+  function nivel(p, by) {
+    const w = workouts(by), hoy = today(), a = shift(hoy, -28);
+    if (!w.length || w[0].d > a || p.kDesde || (p.nivelNo && dayNo(hoy) - dayNo(p.nivelNo) < 60)) return null;
+    const n = new Set(w.filter(e => e.d >= a && e.d < hoy && (!e.m || e.m >= 20)).map(e => e.d)).size / 4;
+    const act = p.act === 'sed' ? (n >= 1 ? 'lig' : '') : p.act === 'lig' ? (n >= 4 ? 'mod' : '') : p.act === 'mod' ? (n >= 5.75 ? 'alt' : n < 2 ? 'lig' : '') : '';
+    return act ? { n, act } : null;
+  }
+  return { sessions, workouts, nivel, streak, monday, reto, awards, LOGROS, logged, ACT, num, iso, today, shift, dayNo, age, bmi, check, plan, meals, total, points, trend, adapt };
 })();
 if (typeof module !== 'undefined') module.exports = Logic;
