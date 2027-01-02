@@ -1,0 +1,86 @@
+// Widget de Mi plato para Scriptable. Este script tiene que llamarse: Mi plato
+// Mi plato le pasa los datos del día al abrirlo. Se guardan solo en este iPhone y no usa internet.
+const fm = FileManager.local(), file = fm.joinPath(fm.documentsDirectory(), 'mi-plato-widget.json');
+const num = v => typeof v === 'number' && isFinite(v) && v >= 0 ? Math.round(v) : 0;
+const pad = n => String(n).padStart(2, '0'), iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const col = (a, b) => Color.dynamic(new Color(a), new Color(b)), es = n => n.toLocaleString('es-ES');
+const INK = col('#000000', '#ffffff'), SOFT = col('#5c5c63', '#aeaeb6'), RIM = col('#ececf1', '#38383a'), RED = col('#c9330f', '#ff8a66'), FLAME = col('#b85a00', '#ffb340'), BG = col('#ffffff', '#1c1c1e');
+
+function parse(text) {
+  try {
+    const x = JSON.parse(text);
+    if (!/^\d{4}-\d\d-\d\d$/.test(x.d) || !num(x.k)) return null;
+    return { d: x.d, t: num(x.t), k: num(x.k), e: num(x.e), p: num(x.p), pm: num(x.pm), r: x.r === null ? null : num(x.r) };
+  } catch (e) { return null; }
+}
+const read = () => fm.fileExists(file) ? parse(fm.readString(file)) : null;
+
+// Los datos de otro día no se enseñan como si fueran de hoy.
+function view(x) {
+  if (!x) return { big: 'Mi plato', sub: 'Toca «Actualizar widget» en la app', foot: '' };
+  if (x.d !== iso(new Date())) return { big: es(x.k), sub: 'kcal es tu objetivo', foot: 'Sin datos de hoy' };
+  const left = x.k - x.e, f = new DateFormatter(); f.locale = 'es_ES'; f.dateFormat = 'EEE d, HH:mm';
+  return { ok: true, big: es(Math.abs(left)), sub: left < 0 ? 'kcal de más' : 'kcal te quedan', frac: x.e / x.k, p: x.p, pm: x.pm, r: x.r, foot: f.string(new Date(x.t)) };
+}
+function text(to, s, font, color, lines = 1) { const t = to.addText(s); t.font = font; t.textColor = color; t.lineLimit = lines; t.minimumScaleFactor = 0.6; return t; }
+function bar(to, frac, w, color) {
+  const o = to.addStack(); o.size = new Size(w, 7); o.cornerRadius = 3.5; o.backgroundColor = RIM; o.layoutHorizontally();
+  const n = Math.round(Math.min(1, frac) * w); if (n > 0) { const i = o.addStack(); i.size = new Size(n, 7); i.cornerRadius = 3.5; i.backgroundColor = color; }
+  if (n < w) o.addSpacer();
+}
+const racha = (v, short) => v.r === 1 ? short ? '1 día' : '1 día de racha' : short ? `${v.r} días` : `${v.r} días de racha`;
+function flame(to, v, size) {
+  const s = to.addStack(); s.centerAlignContent(); s.spacing = 3;
+  const i = s.addImage(SFSymbol.named('flame.fill').image); i.imageSize = new Size(size, size); i.tintColor = FLAME;
+  text(s, racha(v, true), Font.semiboldSystemFont(size), INK);
+}
+
+function build(family, v) {
+  const w = new ListWidget(), lock = String(family).startsWith('accessory');
+  const now = new Date(), soon = new Date(now.getTime() + 15 * 60000), next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 30);
+  w.refreshAfterDate = soon > next ? next : soon; // a medianoche los datos dejan de valer
+  w.url = 'webapp://davidgarcicer-web.github.io/mi-plato/';
+  if (lock) { // pantalla de bloqueo
+    if (family === 'accessoryInline') { w.addText(v.ok ? `${v.big} ${v.sub}` : v.foot || v.big); return w; }
+    w.addAccessoryWidgetBackground = family === 'accessoryCircular';
+    if (family === 'accessoryCircular') {
+      const a = text(w, v.ok ? v.big : '–', Font.boldSystemFont(17), Color.white()); a.centerAlignText();
+      const b = text(w, v.ok && v.sub === 'kcal de más' ? 'de más' : 'kcal', Font.systemFont(10), Color.white()); b.centerAlignText(); return w;
+    }
+    text(w, v.ok ? `${v.big} ${v.sub}` : v.foot || v.big, Font.boldSystemFont(15), Color.white());
+    text(w, v.ok ? `Proteína ${v.p} de ${v.pm} g` : v.foot ? `Objetivo: ${v.big} kcal` : v.sub, Font.systemFont(13), Color.white());
+    if (v.ok) text(w, v.r === null ? v.foot : `${racha(v)}`, Font.systemFont(13), Color.white());
+    return w;
+  }
+  w.backgroundColor = BG; w.setPadding(14, 15, 12, 15);
+  const wide = family !== 'small', BW = wide ? 132 : 122;
+  const row = w.addStack(); row.topAlignContent(); const a = row.addStack(); a.layoutVertically();
+  text(a, v.big, Font.boldRoundedSystemFont(v.ok || v.foot ? 36 : 26), INK); text(a, v.sub, Font.systemFont(13), SOFT, 2);
+  if (v.ok) {
+    a.addSpacer(7); bar(a, v.frac, BW, RED);
+    let b = a; if (wide) { row.addSpacer(); b = row.addStack(); b.layoutVertically(); text(b, `${es(v.p)} g`, Font.boldRoundedSystemFont(36), INK); text(b, `de ${es(v.pm)} g de proteína`, Font.systemFont(13), SOFT); b.addSpacer(7); }
+    else { a.addSpacer(8); text(a, `Proteína ${es(v.p)} / ${es(v.pm)} g`, Font.systemFont(12), SOFT); a.addSpacer(4); }
+    bar(b, v.pm ? v.p / v.pm : 0, BW, FLAME);
+  }
+  w.addSpacer();
+  const f = w.addStack(); f.centerAlignContent();
+  if (v.ok && v.r !== null) { flame(f, v, wide ? 14 : 12); f.addSpacer(); }
+  if (v.foot) text(f, v.foot, Font.systemFont(11), SOFT);
+  return w;
+}
+
+const sent = args.queryParameters && args.queryParameters.d;
+if (sent && !config.runsInWidget) {
+  const x = parse(sent), first = !fm.fileExists(file), a = new Alert();
+  if (x) fm.writeString(file, JSON.stringify(x));
+  Script.setWidget(build('small', view(read())));
+  if (!x || first) {
+    a.title = x ? 'Datos recibidos' : 'No he entendido los datos';
+    a.message = x ? 'Ya puedes poner el widget en tu pantalla de inicio. Para volver, toca «Mi plato» arriba a la izquierda.' : 'Vuelve a Mi plato y toca otra vez «Actualizar widget».';
+    a.addAction('Vale'); await a.presentAlert();
+  }
+} else {
+  const w = build(config.widgetFamily || 'small', view(read()));
+  if (config.runsInWidget) Script.setWidget(w); else await w.presentSmall();
+}
+Script.complete();
