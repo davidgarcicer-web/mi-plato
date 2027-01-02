@@ -1,19 +1,44 @@
 // Widget de Mi plato para Scriptable. Este script tiene que llamarse: Mi plato
 // Mi plato le pasa los datos del día al abrirlo. Se guardan solo en este iPhone y no usa internet.
+// También programa los avisos para apuntar las comidas.
 const fm = FileManager.local(), file = fm.joinPath(fm.documentsDirectory(), 'mi-plato-widget.json');
 const num = v => typeof v === 'number' && isFinite(v) && v >= 0 ? Math.round(v) : 0;
 const pad = n => String(n).padStart(2, '0'), iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const col = (a, b) => Color.dynamic(new Color(a), new Color(b)), es = n => n.toLocaleString('es-ES');
 const INK = col('#000000', '#ffffff'), SOFT = col('#5c5c63', '#aeaeb6'), RIM = col('#ececf1', '#38383a'), RED = col('#c9330f', '#ff8a66'), FLAME = col('#b85a00', '#ffb340'), BG = col('#ffffff', '#1c1c1e');
 
+// n: horas de los avisos, { com: '14:00' }. Si no llega, los avisos no se tocan.
+const MEAL = { des: 'el desayuno', com: 'la comida', sna: 'el picoteo', cen: 'la cena' };
+const hours = n => n && typeof n === 'object' ? Object.fromEntries(Object.keys(MEAL).filter(k => /^([01]\d|2[0-3]):[0-5]\d$/.test(n[k])).map(k => [k, n[k]])) : null;
+
 function parse(text) {
   try {
     const x = JSON.parse(text);
     if (!/^\d{4}-\d\d-\d\d$/.test(x.d) || !num(x.k)) return null;
-    return { d: x.d, t: num(x.t), k: num(x.k), e: num(x.e), p: num(x.p), pm: num(x.pm), r: x.r === null ? null : num(x.r) };
+    return { d: x.d, t: num(x.t), k: num(x.k), e: num(x.e), p: num(x.p), pm: num(x.pm), r: x.r === null ? null : num(x.r), n: hours(x.n), m: Array.isArray(x.m) ? x.m : [] };
   } catch (e) { return null; }
 }
 const read = () => fm.fileExists(file) ? parse(fm.readString(file)) : null;
+
+// Avisos de 14 días: con 4 comidas son 56, y el iPhone admite 64 pendientes. Hoy se salta lo ya apuntado.
+function reminders(x, now) {
+  const out = [];
+  for (let i = 0; i < 14; i++) for (const k in x.n) {
+    const [h, m] = x.n[k].split(':').map(Number), at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, h, m), d = iso(at);
+    if (at > now && !(d === x.d && x.m.includes(k))) out.push({ id: `mi-plato-${d}-${k}`, at, title: `Apunta ${MEAL[k]}`, body: 'Haz una foto antes de empezar. Si ya has comido, escribe qué era.' });
+  }
+  out.sort((a, b) => a.at - b.at);
+  if (out.length) out[out.length - 1].body = 'Es el último aviso programado. Abre Mi plato y toca «Actualizar» para seguir recibiéndolos.';
+  return out;
+}
+async function remind(x) {
+  const old = (await Notification.allPending()).map(n => n.identifier).filter(i => String(i).startsWith('mi-plato-'));
+  if (old.length) await Notification.removePending(old);
+  for (const r of reminders(x, new Date())) {
+    const n = new Notification(); n.identifier = r.id; n.threadIdentifier = 'mi-plato'; n.title = r.title; n.body = r.body; n.sound = 'default';
+    n.openURL = 'webapp://davidgarcicer-web.github.io/mi-plato/'; n.setTriggerDate(r.at); await n.schedule();
+  }
+}
 
 // Los datos de otro día no se enseñan como si fueran de hoy.
 function view(x) {
@@ -74,7 +99,13 @@ if (sent && !config.runsInWidget) {
   const x = parse(sent), first = !fm.fileExists(file), a = new Alert();
   if (x) fm.writeString(file, JSON.stringify(x));
   Script.setWidget(build('small', view(read())));
-  if (!x || first) {
+  let fail = false; if (x && x.n) try { await remind(x); } catch (e) { fail = true; }
+  if (x && x.n && (fail || JSON.parse(sent).c)) {
+    const k = Object.keys(x.n);
+    a.title = fail ? 'No he podido poner los avisos' : k.length ? 'Avisos activados' : 'Avisos apagados';
+    a.message = fail ? 'En Ajustes, Notificaciones, Scriptable, permite las notificaciones. Después vuelve a Mi plato y guarda otra vez tus avisos.' : k.length ? k.map(i => `${MEAL[i].split(' ')[1].replace(/^./, c => c.toUpperCase())}: ${x.n[i]}`).join('\n') + '\n\nPara volver, toca «Mi plato» arriba a la izquierda.' : 'Ya no te avisaré. Para volver, toca «Mi plato» arriba a la izquierda.';
+    a.addAction('Vale'); await a.presentAlert();
+  } else if (!x || first) {
     a.title = x ? 'Datos recibidos' : 'No he entendido los datos';
     a.message = x ? 'Ya puedes poner el widget en tu pantalla de inicio. Para volver, toca «Mi plato» arriba a la izquierda.' : 'Vuelve a Mi plato y toca otra vez «Actualizar widget».';
     a.addAction('Vale'); await a.presentAlert();
